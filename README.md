@@ -25,7 +25,7 @@ Options: `accounts` (the same merge semantics as the plugin - a named-only list 
 
 ## The API
 
-`GET /v1/models` - the OpenAI list shape from a live catalog probe through the runtime's process pool:
+`GET /v1/models` - the OpenAI list shape from live catalog probes through the runtime's process pool, one per configured account, listed with the same namespace scheme as the opencode plugin:
 
 ```json
 {
@@ -41,9 +41,19 @@ Options: `accounts` (the same merge semantics as the plugin - a named-only list 
 }
 ```
 
-Slice 1 serves the main account with unprefixed ids. Each entry MAY carry a non-standard `price` field (`{input, output, cache_read?, cache_write?}`, USD per 1M tokens, live-fetched by the bridge): it is an extension clients that do not know it ignore, and it is omitted when the model has no fetched price. Hidden catalog models are not offered.
+The main account's ids are UNPREFIXED (identical to the single-account server); each named account's ids carry its namespace (`work/mistral-medium-3`); with two or more accounts the deduped authenticated-only `auto/` union is listed too (`auto/mistral-medium-3`). Each entry MAY carry a non-standard `price` field (`{input, output, cache_read?, cache_write?}`, USD per 1M tokens, live-fetched by the bridge): it is an extension clients that do not know it ignore, and it is omitted when the model has no fetched price. Hidden catalog models are not offered.
 
-`POST /v1/chat/completions` - the OpenAI chat request; `stream: true` selects SSE (`text/event-stream` chunks ending with `data: [DONE]`), anything else a buffered completion. `messages` (system, user with string or parts content including base64 `image_url` data URLs, assistant with `tool_calls`, tool results), `tools`, `temperature`, `top_p`, `max_tokens` and `reasoning_effort` are translated onto the bridge's request; the effort mapping rides the runtime's own per-model table with the bridge's validation as the backstop.
+`POST /v1/chat/completions` - the OpenAI chat request; `stream: true` selects SSE (`text/event-stream` chunks ending with `data: [DONE]`), anything else a buffered completion. The `model` id routes exactly like the plugin's: unprefixed ids go to the main account, `<slug>/<model>` to that account's own credential, and `auto/<model>` through the shared budget-ranked router (the account with the most remaining Vibe plan budget serves, 429-cooled accounts are skipped while another viable account exists, and a model no account offers surfaces the router's real error). `messages` (system, user with string or parts content including base64 `image_url` data URLs, assistant with `tool_calls`, tool results), `tools`, `temperature`, `top_p`, `max_tokens` and `reasoning_effort` are translated onto the bridge's request; the effort mapping rides the runtime's own per-model table with the bridge's validation as the backstop.
+
+## The commands
+
+```sh
+openai-mistral-vibe start [--port <port>] [--config <path>]   # the foreground server (Ctrl+C stops it gracefully)
+openai-mistral-vibe login [<account>]                         # the guided browser sign-in
+openai-mistral-vibe status                                    # the per-account catalog and budget snapshot
+```
+
+`login` with no name (or `main`) signs in the main account; a configured account name signs into that account's own store (`~/.vibe/file_keyring.<slug>.json`) - the browser opens itself and the authorization URL prints to the terminal as the fallback, the store is polled for the landed credential, and a driver failure surfaces with its real captured output. `status` probes every account's catalog and budget (both zero-spend bridge requests) and renders the model counts, the remaining budget figures and any 429 cooldown state, with every failure shown by its real cause and the snapshot continuing.
 
 ## Honesty notes (the deliberate wire choices)
 
