@@ -1,7 +1,7 @@
 // The CLI entrypoint: parse the arguments, run the start command in the
 // foreground with the graceful signal shutdown, print help for the help
 // command or a bad invocation (with the real parse error - never masked).
-import { HELP_TEXT, parseArgs, start, stop, type StartResult } from "./cli.js"
+import { HELP_TEXT, login, parseArgs, start, status, stop, type StartResult } from "./cli.js"
 import { pathToFileURL } from "node:url"
 
 export async function main(
@@ -19,6 +19,14 @@ export async function main(
   }
   if (options.command === "help") {
     console.log(HELP_TEXT)
+    return
+  }
+  if (options.command === "login") {
+    console.log(await login(options))
+    return
+  }
+  if (options.command === "status") {
+    console.log(await status(options))
     return
   }
   const result = await start(options, deps)

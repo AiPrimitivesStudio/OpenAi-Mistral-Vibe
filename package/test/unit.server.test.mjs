@@ -191,13 +191,12 @@ test("a translation failure (a non-data image URL) is a 400, not a 500 mask", as
   assert.match(answer.json.error.message, /base64 data URLs/)
 })
 
-test("the auto route is slice 2 (a namespaced auto reference is a 400 naming the boundary)", async () => {
+test("an auto reference now routes (the slice-1 boundary is gone; the auto tests above cover the route)", async () => {
   const answer = await request("/v1/chat/completions", {
     method: "POST",
     body: { model: "auto/fake-model", messages: [{ role: "user", content: "hi" }] },
   })
-  assert.equal(answer.status, 400)
-  assert.match(answer.json.error.message, /auto route requires two or more accounts/)
+  assert.equal(answer.status, 200, "slice 2 routes the auto reference through the shared router")
 })
 
 test("the models endpoint surfaces the probe's real 429 with its headers (never-mask on the list route)", async () => {
@@ -234,4 +233,137 @@ test("a streamed tool_call answer emits the tool_calls delta and the tool_calls 
   } finally {
     delete process.env.FAKE_BRIDGE_SCENARIO
   }
+})
+
+// --- the multi-account namespaces (slice 2) ---
+
+test("GET /v1/models lists the union with the namespace prefixes and the auto route", async () => {
+  const answer = await request("/v1/models")
+  assert.equal(answer.status, 200)
+  const ids = answer.json.data.map((model) => model.id)
+  // The main account (A) unprefixed; the named account (B) under its
+  // namespace; the deduped auto/ union (both accounts share the fake
+  // catalog, so the union carries one auto/ entry per raw id).
+  assert.ok(ids.includes("fake-model"), "the main account's ids stay unprefixed")
+  assert.ok(ids.includes("b/fake-model"), "the named account's ids carry the namespace")
+  assert.ok(ids.includes("b/zai-glm-5-3-flash"), "every catalog model is namespaced")
+  assert.ok(ids.includes("auto/fake-model"), "the auto route lists the union")
+  assert.ok(!ids.includes("a/fake-model"), "the main account never double-lists under a namespace")
+  assert.ok(
+    !ids.includes("hidden-model") && !ids.includes("b/hidden-model") && !ids.includes("auto/hidden-model"),
+    "hidden models are not offered anywhere",
+  )
+  const priced = answer.json.data.find((model) => model.id === "b/zai-glm-5-3-flash")
+  assert.deepEqual(
+    priced.price,
+    { input: 0.15, output: 0.5, cache_read: 0.03 },
+    "the price extension rides the namespaced entries too",
+  )
+})
+
+test("a namespaced completion routes to that account's own bridge (the env echo proves it)", async () => {
+  process.env.FAKE_BRIDGE_SCENARIO = "env-echo"
+  try {
+    const viaB = await request("/v1/chat/completions", {
+      method: "POST",
+      body: { model: "b/fake-model", messages: [{ role: "user", content: "hi" }] },
+    })
+    assert.equal(viaB.status, 200)
+    assert.ok(
+      (viaB.json.choices[0].message.content ?? "").includes("file_keyring.b.json"),
+      `the b/ namespace serves through B's own credential store, got: ${viaB.json.choices[0].message.content}`,
+    )
+    assert.equal(viaB.json.model, "b/fake-model", "the namespaced reference survives the response")
+    const viaMain = await request("/v1/chat/completions", {
+      method: "POST",
+      body: { model: "fake-model", messages: [{ role: "user", content: "hi" }] },
+    })
+    assert.equal(
+      viaMain.json.choices[0].message.content,
+      "<unset>",
+      "the unprefixed id serves through the main account's original store",
+    )
+  } finally {
+    delete process.env.FAKE_BRIDGE_SCENARIO
+  }
+})
+
+test("an auto/ completion serves through the budget-winning account's bridge", async () => {
+  const { _setBudgetFetcher, resetAutoState } = await import("@aiprimitivesstudio/mistral-vibe-runtime/auto")
+  // The earlier auto request recorded budgets through the real bridge fetch;
+  // wipe the state so the router's first-use fetch runs against THIS seam
+  // (the recorded budgets would otherwise stay fresh for 5 minutes).
+  resetAutoState()
+  let fetched = 0
+  _setBudgetFetcher(async (account) => {
+    fetched++
+    return account.main ? { remaining: 1 } : { remaining: 999 }
+  })
+  try {
+    process.env.FAKE_BRIDGE_SCENARIO = "env-echo"
+    const answer = await request("/v1/chat/completions", {
+      method: "POST",
+      body: { model: "auto/fake-model", messages: [{ role: "user", content: "hi" }] },
+    })
+    assert.equal(answer.status, 200)
+    assert.ok(
+      (answer.json.choices[0].message.content ?? "").includes("file_keyring.b.json"),
+      `the auto route serves through the budget-winning account B, got: ${answer.json.choices[0].message.content}`,
+    )
+    assert.ok(fetched >= 2, `both accounts' budgets were fetched through the seam, got ${fetched}`)
+  } finally {
+    delete process.env.FAKE_BRIDGE_SCENARIO
+    _setBudgetFetcher(undefined)
+  }
+})
+
+test("a 429 cooldown steers the auto route to the other account", async () => {
+  const { _setBudgetFetcher, noteRateLimit, resetAutoState } =
+    await import("@aiprimitivesstudio/mistral-vibe-runtime/auto")
+  resetAutoState()
+  _setBudgetFetcher(async () => ({ remaining: 5 }))
+  // Equal budgets; the main account (id mistral-vibe-a in this suite's
+  // config) is cooling down, so B serves.
+  noteRateLimit("mistral-vibe-a", { "retry-after": "60" }, Date.now())
+  try {
+    process.env.FAKE_BRIDGE_SCENARIO = "env-echo"
+    const answer = await request("/v1/chat/completions", {
+      method: "POST",
+      body: { model: "auto/fake-model", messages: [{ role: "user", content: "hi" }] },
+    })
+    assert.equal(answer.status, 200)
+    assert.ok(
+      (answer.json.choices[0].message.content ?? "").includes("file_keyring.b.json"),
+      `the cooldown steers selection away from the main account, got: ${answer.json.choices[0].message.content}`,
+    )
+  } finally {
+    delete process.env.FAKE_BRIDGE_SCENARIO
+    _setBudgetFetcher(undefined)
+    resetAutoState()
+  }
+})
+
+test("the models endpoint surfaces a probe failure with its real cause (the union is never silently partial)", async () => {
+  process.env.FAKE_BRIDGE_SCENARIO = "bridge-error-headers"
+  try {
+    const answer = await request("/v1/models")
+    assert.equal(answer.status, 429)
+    assert.match(answer.json.error.message, /Status 429/)
+    assert.equal(answer.headers.get("retry-after"), "5")
+  } finally {
+    delete process.env.FAKE_BRIDGE_SCENARIO
+  }
+})
+
+test("an auto model no account offers surfaces the router's never-masked error", async () => {
+  const answer = await request("/v1/chat/completions", {
+    method: "POST",
+    body: { model: "auto/kimi-k2", messages: [{ role: "user", content: "hi" }] },
+  })
+  assert.equal(answer.status, 500)
+  assert.match(
+    answer.json.error.message,
+    /No configured Mistral Vibe account offers model "kimi-k2"/,
+    "the router's real selection error surfaces",
+  )
 })
