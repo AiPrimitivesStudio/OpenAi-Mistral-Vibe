@@ -14,11 +14,10 @@ useFakeBridge()
 
 const { createServer } = await import("../src/server.ts")
 
-// Two accounts so the derived auto route EXISTS (slice 1 still serves only
-// the main account, but the auto-reference boundary is then reachable and
-// asserted); the models and completions routes below all use unprefixed
-// main-account ids.
-const config = resolveConfig({ accounts: [{ name: "A", main: true }, { name: "B" }] })
+// Two accounts so the derived auto route EXISTS; every account is named,
+// so the models and completions routes below all use NAMESPACE-PREFIXED
+// ids (A's models under a/, B's under b/).
+const config = resolveConfig({ accounts: [{ name: "A" }, { name: "B" }] })
 const token = "t".repeat(64)
 let server
 let baseUrl
@@ -71,15 +70,15 @@ test("GET /v1/models lists the probe catalog with the price extension field", as
   assert.equal(answer.status, 200)
   assert.equal(answer.json.object, "list")
   const ids = answer.json.data.map((model) => model.id)
-  assert.ok(ids.includes("fake-model"), "the catalog's models are listed with unprefixed ids")
-  assert.ok(!ids.includes("hidden-model"), "a hidden model is not offered")
-  const priced = answer.json.data.find((model) => model.id === "zai-glm-5-3-flash")
+  assert.ok(ids.includes("a/fake-model"), "the catalog's models are listed under the account's namespace")
+  assert.ok(!ids.includes("hidden-model") && !ids.includes("a/hidden-model"), "a hidden model is not offered")
+  const priced = answer.json.data.find((model) => model.id === "a/zai-glm-5-3-flash")
   assert.deepEqual(
     priced.price,
     { input: 0.15, output: 0.5, cache_read: 0.03 },
     "the live price rides the documented non-standard field",
   )
-  const unpriced = answer.json.data.find((model) => model.id === "fake-model")
+  const unpriced = answer.json.data.find((model) => model.id === "a/fake-model")
   assert.equal(unpriced.price, undefined, "a model with no fetched price omits the field")
   assert.equal(
     answer.json.data.every((model) => model.object === "model" && model.owned_by === "mistral"),
@@ -92,7 +91,7 @@ test("a streamed completion emits the SSE chunks and the [DONE] sentinel", async
   try {
     const answer = await request("/v1/chat/completions", {
       method: "POST",
-      body: { model: "fake-model", messages: [{ role: "user", content: "hi" }], stream: true },
+      body: { model: "a/fake-model", messages: [{ role: "user", content: "hi" }], stream: true },
     })
     assert.equal(answer.status, 200)
     assert.match(answer.headers.get("content-type"), /text\/event-stream/)
@@ -122,7 +121,7 @@ test("a streamed completion emits the SSE chunks and the [DONE] sentinel", async
 test("a buffered completion answers the chat.completion shape", async () => {
   const answer = await request("/v1/chat/completions", {
     method: "POST",
-    body: { model: "fake-model", messages: [{ role: "user", content: "hi" }] },
+    body: { model: "a/fake-model", messages: [{ role: "user", content: "hi" }] },
   })
   assert.equal(answer.status, 200)
   assert.equal(answer.json.object, "chat.completion")
@@ -137,7 +136,7 @@ test("THE NEVER-MASK TEST: the bridge's real 429 message and headers survive to 
   try {
     const buffered = await request("/v1/chat/completions", {
       method: "POST",
-      body: { model: "fake-model", messages: [{ role: "user", content: "hi" }] },
+      body: { model: "a/fake-model", messages: [{ role: "user", content: "hi" }] },
     })
     assert.equal(buffered.status, 429)
     assert.equal(
@@ -153,7 +152,7 @@ test("THE NEVER-MASK TEST: the bridge's real 429 message and headers survive to 
     // error object, then the stream ends.
     const streamed = await request("/v1/chat/completions", {
       method: "POST",
-      body: { model: "fake-model", messages: [{ role: "user", content: "hi" }], stream: true },
+      body: { model: "a/fake-model", messages: [{ role: "user", content: "hi" }], stream: true },
     })
     assert.equal(streamed.status, 200)
     const payloads = streamed.text
@@ -183,7 +182,7 @@ test("a translation failure (a non-data image URL) is a 400, not a 500 mask", as
   const answer = await request("/v1/chat/completions", {
     method: "POST",
     body: {
-      model: "fake-model",
+      model: "a/fake-model",
       messages: [{ role: "user", content: [{ type: "image_url", image_url: { url: "https://example.com/x.png" } }] }],
     },
   })
@@ -216,7 +215,7 @@ test("a streamed tool_call answer emits the tool_calls delta and the tool_calls 
   try {
     const answer = await request("/v1/chat/completions", {
       method: "POST",
-      body: { model: "fake-model", messages: [{ role: "user", content: "hi" }], stream: true },
+      body: { model: "a/fake-model", messages: [{ role: "user", content: "hi" }], stream: true },
     })
     const payloads = answer.text
       .split("\n\n")
@@ -241,14 +240,14 @@ test("GET /v1/models lists the union with the namespace prefixes and the auto ro
   const answer = await request("/v1/models")
   assert.equal(answer.status, 200)
   const ids = answer.json.data.map((model) => model.id)
-  // The main account (A) unprefixed; the named account (B) under its
-  // namespace; the deduped auto/ union (both accounts share the fake
-  // catalog, so the union carries one auto/ entry per raw id).
-  assert.ok(ids.includes("fake-model"), "the main account's ids stay unprefixed")
-  assert.ok(ids.includes("b/fake-model"), "the named account's ids carry the namespace")
+  // Every account is named: A's ids under a/, B's under b/, and the deduped
+  // auto/ union (both accounts share the fake catalog, so the union carries
+  // one auto/ entry per raw id) - no unprefixed ids anywhere.
+  assert.ok(ids.includes("a/fake-model"), "the first account's ids carry its namespace")
+  assert.ok(ids.includes("b/fake-model"), "the second account's ids carry its namespace")
   assert.ok(ids.includes("b/zai-glm-5-3-flash"), "every catalog model is namespaced")
   assert.ok(ids.includes("auto/fake-model"), "the auto route lists the union")
-  assert.ok(!ids.includes("a/fake-model"), "the main account never double-lists under a namespace")
+  assert.ok(!ids.includes("fake-model"), "no id is unprefixed - the main account is gone")
   assert.ok(
     !ids.includes("hidden-model") && !ids.includes("b/hidden-model") && !ids.includes("auto/hidden-model"),
     "hidden models are not offered anywhere",
@@ -274,14 +273,25 @@ test("a namespaced completion routes to that account's own bridge (the env echo 
       `the b/ namespace serves through B's own credential store, got: ${viaB.json.choices[0].message.content}`,
     )
     assert.equal(viaB.json.model, "b/fake-model", "the namespaced reference survives the response")
-    const viaMain = await request("/v1/chat/completions", {
+    const viaA = await request("/v1/chat/completions", {
+      method: "POST",
+      body: { model: "a/fake-model", messages: [{ role: "user", content: "hi" }] },
+    })
+    assert.ok(
+      (viaA.json.choices[0].message.content ?? "").includes("file_keyring.a.json"),
+      `the a/ namespace serves through A's own credential store, got: ${viaA.json.choices[0].message.content}`,
+    )
+    // The all-named routing contract: an unprefixed reference is a LOUD
+    // error (the main account is gone), never a silent fallback.
+    const unprefixed = await request("/v1/chat/completions", {
       method: "POST",
       body: { model: "fake-model", messages: [{ role: "user", content: "hi" }] },
     })
-    assert.equal(
-      viaMain.json.choices[0].message.content,
-      "<unset>",
-      "the unprefixed id serves through the main account's original store",
+    assert.equal(unprefixed.status, 500, "the unprefixed reference rejects loudly")
+    assert.match(
+      unprefixed.json.error.message,
+      /has no account namespace/,
+      "the runtime's real unprefixed-ref error surfaces",
     )
   } finally {
     delete process.env.FAKE_BRIDGE_SCENARIO
@@ -297,7 +307,9 @@ test("an auto/ completion serves through the budget-winning account's bridge", a
   let fetched = 0
   _setBudgetFetcher(async (account) => {
     fetched++
-    return account.main ? { remaining: 1 } : { remaining: 999 }
+    // Budget-value discrimination (the main field is gone): A's remaining
+    // budget is starved so the ranking hands the win to B.
+    return account.namespace === "a" ? { remaining: 1 } : { remaining: 999 }
   })
   try {
     process.env.FAKE_BRIDGE_SCENARIO = "env-echo"
@@ -322,7 +334,7 @@ test("a 429 cooldown steers the auto route to the other account", async () => {
     await import("@aiprimitivesstudio/mistral-vibe-runtime/auto")
   resetAutoState()
   _setBudgetFetcher(async () => ({ remaining: 5 }))
-  // Equal budgets; the main account (id mistral-vibe-a in this suite's
+  // Equal budgets; the first account (id mistral-vibe-a in this suite's
   // config) is cooling down, so B serves.
   noteRateLimit("mistral-vibe-a", { "retry-after": "60" }, Date.now())
   try {
@@ -334,7 +346,7 @@ test("a 429 cooldown steers the auto route to the other account", async () => {
     assert.equal(answer.status, 200)
     assert.ok(
       (answer.json.choices[0].message.content ?? "").includes("file_keyring.b.json"),
-      `the cooldown steers selection away from the main account, got: ${answer.json.choices[0].message.content}`,
+      `the cooldown steers selection away from the first account, got: ${answer.json.choices[0].message.content}`,
     )
   } finally {
     delete process.env.FAKE_BRIDGE_SCENARIO
@@ -366,4 +378,50 @@ test("an auto model no account offers surfaces the router's never-masked error",
     /No configured Mistral Vibe account offers model "kimi-k2"/,
     "the router's real selection error surfaces",
   )
+})
+
+test("a run that ends with no result event is a loud 500, never a completion with no content", async () => {
+  process.env.FAKE_BRIDGE_SCENARIO = "budget-as-answer"
+  try {
+    const answer = await request("/v1/chat/completions", {
+      method: "POST",
+      body: { model: "a/fake-model", messages: [{ role: "user", content: "hi" }] },
+    })
+    assert.equal(answer.status, 500)
+    assert.match(answer.json.error.message, /the bridge returned no result event/)
+  } finally {
+    delete process.env.FAKE_BRIDGE_SCENARIO
+  }
+})
+
+test("an auto selection against an empty catalog store surfaces the probe's real error (no catalog never fakes an offer)", async () => {
+  // A FRESH server whose probes have never succeeded: hasModel must report
+  // no offer for an account with no catalog (the empty-store arm), and the
+  // router's missing-model retry re-probes through the failing bridge, so
+  // the REAL probe error and its headers surface - never a masked
+  // selection failure and never a fabricated offer.
+  const { _setBudgetFetcher, resetAutoState } = await import("@aiprimitivesstudio/mistral-vibe-runtime/auto")
+  const fresh = createServer({ config, token, now: () => Date.parse("2026-12-08T12:00:00Z") })
+  await new Promise((resolve) => fresh.listen(0, "127.0.0.1", resolve))
+  const freshBase = `http://127.0.0.1:${fresh.address().port}`
+  try {
+    process.env.FAKE_BRIDGE_SCENARIO = "bridge-error-headers"
+    resetAutoState()
+    _setBudgetFetcher(async () => ({ remaining: 5 }))
+    const response = await fetch(`${freshBase}/v1/chat/completions`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "auto/fake-model", messages: [{ role: "user", content: "hi" }] }),
+    })
+    const text = await response.text()
+    const json = JSON.parse(text)
+    assert.equal(response.status, 429, "the re-probe's real 429 surfaces through the catch-all")
+    assert.match(json.error.message, /Status 429/)
+    assert.equal(response.headers.get("retry-after"), "5", "the forwarded retry-after survives")
+  } finally {
+    delete process.env.FAKE_BRIDGE_SCENARIO
+    _setBudgetFetcher(undefined)
+    resetAutoState()
+    await new Promise((resolve) => fresh.close(resolve))
+  }
 })

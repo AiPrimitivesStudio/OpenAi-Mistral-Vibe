@@ -1,11 +1,12 @@
 // The HTTP server: bare node:http, bound to 127.0.0.1 only (the default
 // port 8790), the bearer-token check on every route, and the two endpoints:
 // GET /v1/models (the catalog probes per account, listed with the plugin's
-// namespace scheme - the main account unprefixed, each named account under
-// <slug>/, the deduped authenticated-only auto/ union with 2+ accounts) and
+// all-named namespace scheme - every account under its own <slug>/, plus
+// the deduped authenticated-only auto/ union with 2+ accounts) and
 // POST /v1/chat/completions (the translation layer; the model id routes by
-// the runtime's parseModelRef - unprefixed to the main account, <slug>/x to
-// that account, auto/x through the shared budget-ranked router). Errors
+// the runtime's parseModelRef - <slug>/x to that account, auto/x through
+// the shared budget-ranked router, and an unprefixed or unknown reference
+// is a loud error, never a fallback). Errors
 // surface with the REAL bridge message, status and allowlisted headers -
 // never a generic mask.
 import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
@@ -131,9 +132,9 @@ export function modelsPayload(catalogs: ReadonlyMap<string, Catalog>, config: Re
       data.push(entry(id, model.price))
     }
   }
-  // Config order: the main account's ids UNPREFIXED (the merge semantics
-  // put it first), each named account's under its namespace - the plugin's
-  // registration order.
+  // Config order: every account's ids under its own namespace (all-named
+  // accounts, each with its own store - no merge, no unprefixed first
+  // account) - the plugin's registration order.
   for (const account of config.accounts) offer(catalogs.get(account.id), account.namespace)
   if (config.auto) {
     // The deduped authenticated-only auto union, exactly the plugin's.
@@ -309,11 +310,12 @@ export function createServer(deps: ServerDeps): Server {
   })
   const selectAccount = async (model: string) => {
     const route = parseModelRef(model, deps.config.accounts, deps.config.auto)
-    // parseModelRef's union has exactly two kinds (account | auto): every
-    // reference routes somewhere (an unknown head falls to main with the
-    // whole string as the raw id - the never-drop rule), and the auto route
-    // SELECTS through the shared router, whose no-offer error rejects here
-    // and lands in the chatCompletion catch-all with its real message.
+    // parseModelRef's union has exactly two kinds (account | auto): a
+    // <slug>/ reference routes to that account, an auto/ reference SELECTS
+    // through the shared router (whose no-offer error rejects here), and
+    // an unprefixed or unknown-head reference THROWS the runtime's loud
+    // error - never a fallback (the main account is gone) - which lands in
+    // the chatCompletion catch-all with its real message.
     if (route.kind === "auto") return { account: await router.select(route.rawId), error: undefined }
     return { account: route.account, error: undefined }
   }
