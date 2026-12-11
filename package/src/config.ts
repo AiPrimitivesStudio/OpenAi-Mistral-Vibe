@@ -3,8 +3,8 @@
 // plugin-option shape minus the opencode-only surfaces (updateCheck is
 // command-surface-driven and the server has no update surface; the runtime's
 // strict schema rejects it with the real cause). The deep validation and
-// the account merge semantics are the RUNTIME's resolveConfig - the server
-// never re-implements them.
+// the account resolution semantics are the RUNTIME's resolveConfig - the
+// server never re-implements them.
 import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
@@ -42,10 +42,11 @@ export function loadConfig(path: string): ResolvedConfig {
 }
 
 /**
- * The default-path load: an ABSENT config file means the defaults (the
- * single main account - the same zero-config semantics as the plugin); a
- * PRESENT config file must parse. An explicitly-passed --config path goes
- * through loadConfig (loud on absent).
+ * The default-path load: an ABSENT config file means the defaults (ZERO
+ * accounts - the same zero-config semantics as the plugin: the models
+ * route serves no models and every completion reference rejects loudly);
+ * a PRESENT config file must parse. An explicitly-passed --config path
+ * goes through loadConfig (loud on absent).
  */
 export function loadDefaultConfig(path = defaultConfigPath()): ResolvedConfig {
   try {

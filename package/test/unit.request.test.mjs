@@ -117,6 +117,13 @@ test("invalid requests fail with their real cause", () => {
   assert.throws(() => translateMessages([{ role: "wizard", content: "hi" }]), /unsupported message role/)
 })
 
+test("an unsupported content part type fails with its real cause (never a silent drop)", () => {
+  assert.throws(
+    () => translateMessages([{ role: "user", content: [{ type: "audio", input_audio: { data: "QUJD" } }] }]),
+    /unsupported content part type: audio/,
+  )
+})
+
 test("empty content drops out: an empty string, an empty part and an empty message", () => {
   // A user message with an empty string content produces no message; an
   // empty text part is skipped; an assistant message with neither content

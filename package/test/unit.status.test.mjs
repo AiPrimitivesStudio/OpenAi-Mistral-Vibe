@@ -25,14 +25,14 @@ const statusOptions = (accounts) => {
 test.before(() => resetAutoState())
 
 test("the status snapshot: the model counts, the budget figures, the cooldown state", async () => {
-  const { dir, options } = statusOptions([{ name: "Mistral Vibe", main: true }, { name: "Work" }])
+  const { dir, options } = statusOptions([{ name: "Mistral Vibe" }, { name: "Work" }])
   try {
-    // The cooldown observation: the main account just rate-limited, Work
+    // The cooldown observation: the first account just rate-limited, Work
     // did not - the snapshot renders both states honestly.
     noteRateLimit("mistral-vibe", { "retry-after": "5" }, Date.now())
     const text = await status(options)
     assert.ok(text.includes("2 account(s) configured"), text)
-    assert.ok(text.includes('Account "Mistral Vibe" (mistral-vibe, main):'), text)
+    assert.ok(text.includes('Account "Mistral Vibe" (mistral-vibe):'), text)
     assert.ok(text.includes('Account "Work" (mistral-vibe-work):'), text)
     assert.ok(text.includes("5 models (5 authenticated)"), `the fake catalog's count renders, got: ${text}`)
     assert.ok(text.includes("budget 5.75 USD remaining (42.5% used)"), `the fake budget figures render, got: ${text}`)
@@ -45,7 +45,7 @@ test("the status snapshot: the model counts, the budget figures, the cooldown st
 })
 
 test("a failing budget fetch renders its real cause and the snapshot continues", async () => {
-  const { dir, options } = statusOptions([{ name: "Mistral Vibe", main: true }])
+  const { dir, options } = statusOptions([{ name: "Mistral Vibe" }])
   process.env.FAKE_BRIDGE_SCENARIO = "bridge-error"
   try {
     const text = await status(options)

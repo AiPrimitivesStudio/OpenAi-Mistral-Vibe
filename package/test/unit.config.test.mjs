@@ -5,24 +5,35 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 // The config file: the explicit-path load (loud on absent or unparseable,
-// the real cause never masked), the default-path load (absent means the
-// single main account - the same zero-config semantics as the plugin), and
-// the runtime's own account merge semantics riding resolveConfig.
+// the real cause never masked), the default-path load (absent means ZERO
+// accounts - the all-named empty state, the same zero-config semantics as
+// the plugin), and the runtime's own all-named resolution semantics riding
+// resolveConfig.
 
 const { loadConfig, loadDefaultConfig, defaultConfigPath } = await import("../src/config.ts")
 
-test("an explicit config file loads with the runtime's merge semantics", () => {
+test("an explicit config file loads with the runtime's all-named resolution semantics", () => {
   const dir = mkdtempSync(join(tmpdir(), "server-config-"))
   const path = join(dir, "config.json")
   try {
     writeFileSync(path, JSON.stringify({ accounts: [{ name: "Work" }], prewarm: false }))
     const config = loadConfig(path)
-    // The merged main account: a named-only array resolves with the
-    // default main PREPENDED (the runtime's merge semantics).
-    assert.equal(config.accounts.length, 2)
-    assert.equal(config.accounts[0].main, true)
-    assert.equal(config.accounts[1].name, "Work")
+    // The all-named resolution: every entry is one named account with its
+    // own slug namespace and its own credential store - nothing is ever
+    // prepended and no account is special.
+    assert.equal(config.accounts.length, 1)
+    assert.equal(config.accounts[0].name, "Work")
+    assert.equal(config.accounts[0].namespace, "work")
+    assert.ok(
+      (config.accounts[0].credentials ?? "").includes("file_keyring.work.json"),
+      "the account's own credential store",
+    )
     assert.equal(config.prewarm, false)
+    assert.equal(config.auto, undefined, "one account: no derived auto route")
+    // The R1 migration gate: a legacy "main" flag is rejected loudly with
+    // the runtime's real migration error, never silently tolerated.
+    writeFileSync(path, JSON.stringify({ accounts: [{ name: "Work", main: true }] }))
+    assert.throws(() => loadConfig(path), /The "main" flag is removed: every account is a named account/)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -51,15 +62,15 @@ test("a missing explicit config file and invalid JSON fail with their real cause
   }
 })
 
-test("the default config: absent means the single main account, present must parse", () => {
+test("the default config: absent means zero accounts, present must parse", () => {
   const absent = loadDefaultConfig(join(tmpdir(), "no-such-default.json"))
-  assert.equal(absent.accounts.length, 1)
-  assert.equal(absent.accounts[0].main, true)
+  assert.equal(absent.accounts.length, 0, "the all-named zero-config state: no accounts, no hidden default")
+  assert.equal(absent.auto, undefined, "zero accounts: no derived auto route")
   const dir = mkdtempSync(join(tmpdir(), "server-config-default-"))
   const path = join(dir, "config.json")
   try {
     writeFileSync(path, JSON.stringify({ python: "X:/py/python.exe" }))
-    assert.equal(loadDefaultConfig(path).accounts.length, 1)
+    assert.equal(loadDefaultConfig(path).accounts.length, 0)
     assert.equal(loadDefaultConfig(path).python, "X:/py/python.exe")
     // A PRESENT but invalid default file rethrows its real cause (the
     // ENOENT pass-through covers absence only).
