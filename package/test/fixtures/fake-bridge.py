@@ -253,6 +253,12 @@ elif scenario == "budget-error":
     )
 elif scenario == "env-echo":
     send(dict(RESULT, parts=[{"type": "text", "text": os.environ.get("VIBE_FILE_KEYRING_PATH", "<unset>")}]))
+elif scenario == "budget-as-answer":
+    # A generate request answered by a TERMINAL-but-not-result event: the
+    # runtime resolves the run (budget is terminal), so the server's
+    # no-result-event guard is the only thing between the socket and a
+    # completion with no content.
+    send(BUDGET)
 elif scenario == "catalog-appears":
     if next_catalog_probe() == 0:
         send(CATALOG)
