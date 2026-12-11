@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { useFakeBridge } from "./helpers.mjs"
@@ -33,17 +33,29 @@ test("parseArgs: the login and status commands", () => {
   assert.throws(() => parseArgs(["login", "Work", "Extra"]), /at most one account name/)
 })
 
-test("loginAccount: no name or 'main' resolves the main account; a name resolves case-insensitively; unknown is loud", () => {
-  const config = resolveConfig({ accounts: [{ name: "Mistral Vibe", main: true }, { name: "Work" }] })
-  assert.equal(loginAccount(config, undefined).main, true)
-  assert.equal(loginAccount(config, "main").main, true)
+test("loginAccount: no name resolves the first configured account; 'main' is a loud rejection; a name resolves case-insensitively; unknown is loud", () => {
+  const config = resolveConfig({ accounts: [{ name: "Mistral Vibe" }, { name: "Work" }] })
+  assert.equal(loginAccount(config, undefined).name, "Mistral Vibe")
+  assert.equal(loginAccount(config, "").name, "Mistral Vibe")
+  assert.throws(
+    () => loginAccount(config, "main"),
+    /The "main" argument is gone: every account is named. Configured accounts: Mistral Vibe, Work. Use one of those names./,
+    "the removed main argument is rejected loudly, never silently re-pointed",
+  )
+  assert.throws(() => loginAccount(config, "Main"), /The "main" argument is gone/, "the rejection is case-insensitive")
   assert.equal(loginAccount(config, "work").name, "Work")
   assert.equal(loginAccount(config, "mistral-vibe-work").name, "Work")
   assert.throws(() => loginAccount(config, "Ghost"), /not configured. Configured accounts: Mistral Vibe, Work/)
+  const empty = resolveConfig({ accounts: [] })
+  assert.throws(
+    () => loginAccount(empty, undefined),
+    /No accounts are configured/,
+    "the all-named zero state errors loudly",
+  )
 })
 
 test("login relays the AUTH_URL to the terminal and confirms the completed sign-in", async () => {
-  const { dir, options } = scratchConfig([{ name: "Mistral Vibe", main: true }, { name: "Work" }])
+  const { dir, options } = scratchConfig([{ name: "Mistral Vibe" }, { name: "Work" }])
   const relayed = []
   let reads = 0
   try {
@@ -78,8 +90,8 @@ test("login relays the AUTH_URL to the terminal and confirms the completed sign-
   }
 })
 
-test("login without a name signs in the MAIN account (the original store, no VIBE_FILE_KEYRING_PATH)", async () => {
-  const { dir, options } = scratchConfig([{ name: "Mistral Vibe", main: true }, { name: "Work" }])
+test("login without a name signs in the FIRST configured account (its own store)", async () => {
+  const { dir, options } = scratchConfig([{ name: "Mistral Vibe" }, { name: "Work" }])
   try {
     let sawEnv
     let reads = 0
@@ -93,8 +105,11 @@ test("login without a name signs in the MAIN account (the original store, no VIB
       read: async () => (reads++ === 0 ? "OLD-LOGIN" : "NEW-LOGIN"),
     })
     const message = await login(options)
-    assert.equal(sawEnv.VIBE_FILE_KEYRING_PATH, undefined, "the main account logs into the ORIGINAL store")
-    assert.match(message, /Main account "Mistral Vibe" logged in/)
+    assert.ok(
+      (sawEnv.VIBE_FILE_KEYRING_PATH ?? "").includes("file_keyring.mistral-vibe.json"),
+      "the first account logs into its OWN store",
+    )
+    assert.match(message, /Account "Mistral Vibe" logged in - its credential is at .*file_keyring\.mistral-vibe\.json/)
   } finally {
     _setLoginDeps(undefined)
     rmSync(dir, { recursive: true, force: true })
@@ -102,7 +117,7 @@ test("login without a name signs in the MAIN account (the original store, no VIB
 })
 
 test("login timeout and failure render honestly (the real tail, never a mask)", async () => {
-  const { dir, options } = scratchConfig([{ name: "Mistral Vibe", main: true }, { name: "Work" }])
+  const { dir, options } = scratchConfig([{ name: "Mistral Vibe" }, { name: "Work" }])
   try {
     _setLoginDeps({
       pollMs: 1,
@@ -140,32 +155,17 @@ test("parseArgs: the login/status flag errors are loud", () => {
   assert.throws(() => parseArgs(["status", "--wizard"]), /unknown argument "--wizard" for status/)
 })
 
-test("login without --config loads the absent default config (the single main account)", async () => {
+test("login without --config loads the absent default config (zero accounts: the loud empty-state error)", async () => {
   // The default config file does not exist on this machine (the server's
-  // config dir is never created by the suite): the zero-config semantics
-  // resolve the single main account - the same rule as start.
-  let reads = 0
-  _setLoginDeps({
-    pollMs: 1,
-    timeoutMs: 50,
-    loginArgv: () => ["py", "d"],
-    launch: async () => {},
-    read: async () => (reads++ === 0 ? "OLD-LOGIN" : "NEW-LOGIN"),
-  })
-  const originalLog = console.log
-  console.log = (...args) => logged.push(args.map(String).join(" "))
-  try {
-    const message = await login(parseArgs(["login"]))
-    assert.match(message, /Main account "Mistral Vibe" logged in/)
-  } finally {
-    console.log = originalLog
-    _setLoginDeps(undefined)
-  }
+  // config dir is never created by the suite): the all-named zero-config
+  // state is ZERO accounts, so a no-name login fails loudly with the real
+  // empty-state error - never a hidden default account.
+  await assert.rejects(login(parseArgs(["login"])), /No accounts are configured/)
 })
 
 test("main dispatches the login and status commands", async () => {
   const { main } = await import("../src/index.ts")
-  const { dir, path } = scratchConfig([{ name: "Mistral Vibe", main: true }, { name: "Work" }])
+  const { dir, path } = scratchConfig([{ name: "Mistral Vibe" }, { name: "Work" }])
   const logged = []
   const originalLog = console.log
   console.log = (...args) => logged.push(args.map(String).join(" "))
@@ -197,4 +197,10 @@ test("main dispatches the login and status commands", async () => {
     console.log = originalLog
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test("cli.ts source: no .main reads outside comments (the main concept is gone)", () => {
+  const source = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8")
+  const stripped = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "")
+  assert.doesNotMatch(stripped, /\.main\b/, "cli.ts must not read the removed main field")
 })

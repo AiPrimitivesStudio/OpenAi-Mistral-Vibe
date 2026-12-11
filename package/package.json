@@ -57,7 +57,7 @@
     "dev": "node ../../../scripts/dev.mjs --no-publish"
   },
   "dependencies": {
-    "@aiprimitivesstudio/mistral-vibe-runtime": "^2.0.0"
+    "@aiprimitivesstudio/mistral-vibe-runtime": "^3.0.0"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

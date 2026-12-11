@@ -79,3 +79,9 @@ The suite needs the mistral-vibe Python interpreter (from `uv tool install mistr
 ## License
 
 MIT. Vibe is installed separately and remains subject to its own license and service terms.
+
+## Recommended extensions
+
+For agent-driven workflows we recommend the [Plan-Execute-Review skill](https://github.com/AiPrimitivesStudio/Plan-Execute-Review): it takes an idea through planning, execution and an independent review without babysitting the session.
+
+To run such a workflow outside opencode, this daemon is the serving layer: it exposes Mistral Vibe models over an OpenAI-compatible API to any client that speaks the OpenAI protocol, and it is published as the npm package [`@aiprimitivesstudio/openai-mistral-vibe`](https://www.npmjs.com/package/@aiprimitivesstudio/openai-mistral-vibe) - start it with `npx @aiprimitivesstudio/openai-mistral-vibe start` and point any OpenAI client at it.

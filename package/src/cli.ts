@@ -17,7 +17,7 @@ export interface CliOptions {
   command: "start" | "login" | "status" | "help"
   port: number
   config?: string
-  /** The login command's account argument (empty = the main account). */
+  /** The login command's account argument (empty = the first configured account). */
   account?: string
 }
 
@@ -46,7 +46,8 @@ export function parseArgs(argv: string[]): CliOptions {
     }
     const rest = args
     if (command === "login") {
-      if (rest.length > 1) throw new Error("login takes at most one account name (or none for the main account)")
+      if (rest.length > 1)
+        throw new Error("login takes at most one account name (or none for the first configured account)")
       options.account = rest[0]
     } else if (rest.length > 0) {
       throw new Error("status takes no arguments")
@@ -93,9 +94,9 @@ Usage: openai-mistral-vibe start [--port <port>] [--config <path>]
   start        run the server in the foreground (Ctrl+C stops it gracefully)
   --port       the port to bind on 127.0.0.1 (default ${DEFAULT_PORT})
   --config     the config file (default ~/.config/openai-mistral-vibe/config.json;
-               an absent default file means the single main account)
-  login        the guided browser sign-in (no name = the main account; a
-               configured account name signs into that account's own store)
+               an absent default file means zero accounts)
+  login        the guided browser sign-in (no name = the first configured
+               account; a configured account name signs into that account's own store)
   status       the per-account catalog and budget snapshot`
 
 /** Load the config for a command (the same file rules as start). */
@@ -103,15 +104,31 @@ export function commandConfig(options: CliOptions) {
   return options.config ? loadConfig(options.config) : loadDefaultConfig()
 }
 
-/** Resolve the login command's account argument against the config (case-insensitive; "main" names the main account). */
+/**
+ * Resolve the login command's account argument against the config
+ * (case-insensitive). No name = the FIRST configured account (the main
+ * concept is gone); the reserved "main" argument is a LOUD rejection
+ * naming the removal and the configured accounts - never a silent
+ * re-pointing to the first account.
+ */
 export function loginAccount(config: ResolvedConfig, name: string | undefined): Account {
-  if (name === undefined || name.trim() === "" || name.toLowerCase() === "main")
-    return config.accounts.find((account) => account.main) ?? config.accounts[0]
+  const names = config.accounts.map((account) => account.name).join(", ")
+  if (name !== undefined && name.toLowerCase() === "main")
+    throw new Error(
+      `The "main" argument is gone: every account is named. Configured accounts: ${names}. Use one of those names.`,
+    )
+  if (name === undefined || name.trim() === "") {
+    const first = config.accounts[0]
+    if (!first)
+      throw new Error(
+        "No accounts are configured: the config's accounts array is empty. Add a named account to the config file first, then run login <name>.",
+      )
+    return first
+  }
   const found = config.accounts.find(
     (account) => account.name.toLowerCase() === name.toLowerCase() || account.id === name,
   )
   if (!found) {
-    const names = config.accounts.map((account) => account.name).join(", ")
     throw new Error(
       `account "${name}" is not configured. Configured accounts: ${names}. Add it to the config file first.`,
     )
@@ -137,9 +154,7 @@ export async function login(options: CliOptions, deps: { onAuthUrl?: (url: strin
       ),
   })
   if (result.status === "completed")
-    return account.main
-      ? `Main account "${account.name}" logged in. Reconnect clients (or restart the server) to load its models.`
-      : `Account "${account.name}" logged in - its credential is at ${account.credentials}. Reconnect clients (or restart the server) to load its models.`
+    return `Account "${account.name}" logged in - its credential is at ${account.credentials}. Reconnect clients (or restart the server) to load its models.`
   return `Timed out waiting for the login for "${account.name}". Nothing was changed. Run login ${account.name} again when ready.`
 }
 
@@ -175,7 +190,7 @@ export async function status(options: CliOptions): Promise<string> {
     parts.push(
       state.cooldownUntil > Date.now() ? `cooling until ${new Date(state.cooldownUntil).toISOString()}` : "no cooldown",
     )
-    lines.push(`Account "${account.name}" (${account.id}${account.main ? ", main" : ""}): ${parts.join("; ")}`)
+    lines.push(`Account "${account.name}" (${account.id}): ${parts.join("; ")}`)
   }
   return lines.join("\n")
 }
