@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 // The CLI entrypoint: parse the arguments, run the start command in the
 // foreground with the graceful signal shutdown, print help for the help
 // command or a bad invocation (with the real parse error - never masked).

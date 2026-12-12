@@ -12,16 +12,16 @@ npm install -g @aiprimitivesstudio/openai-mistral-vibe
 openai-mistral-vibe start            # foreground; http://127.0.0.1:8790
 ```
 
-At first start the server generates its bearer token at `~/.config/openai-mistral-vibe/token` (printed once, restrictive permissions) - every request must carry `Authorization: Bearer <token>`. The server binds `127.0.0.1` only. The config file (`~/.config/openai-mistral-vibe/config.json`, overridable with `--config <path>`) mirrors the plugin's options; an absent config file means the single main account (the original `~/.vibe` login):
+At first start the server generates its bearer token at `~/.config/openai-mistral-vibe/token` (printed once, restrictive permissions) - every request must carry `Authorization: Bearer <token>`. The server binds `127.0.0.1` only. The config file (`~/.config/openai-mistral-vibe/config.json`, overridable with `--config <path>`) mirrors the plugin's options; every account is named and owns its own credential store (`~/.vibe/file_keyring.<slug>.json`). An absent config file means ZERO accounts - the server starts and serves no models until the config lists at least one account:
 
 ```json
 {
-  "accounts": [{ "name": "Personal", "main": true }, { "name": "Work" }],
+  "accounts": [{ "name": "Personal" }, { "name": "Work" }],
   "python": "C:/path/to/python.exe"
 }
 ```
 
-Options: `accounts` (the same merge semantics as the plugin - a named-only list never drops the original store's account), `python`, `vibePath`, `prewarm`, `uv`, `basePython`, `autoInstall`. There is no `updateCheck` option (the server has no update surface; the option is rejected with its reason).
+Options: `accounts` (the list of named accounts: every entry gets its own `~/.vibe/file_keyring.<slug>.json` store and its `<slug>/` model namespace, and the name `main` is reserved and rejected), `python`, `vibePath`, `prewarm`, `uv`, `basePython`, `autoInstall`. There is no `updateCheck` option (the server has no update surface; the option is rejected with its reason).
 
 ## The API
 
@@ -32,7 +32,7 @@ Options: `accounts` (the same merge semantics as the plugin - a named-only list 
   "object": "list",
   "data": [
     {
-      "id": "mistral-medium-3",
+      "id": "personal/mistral-medium-3",
       "object": "model",
       "created": 1765185600,
       "owned_by": "mistral"
@@ -41,9 +41,9 @@ Options: `accounts` (the same merge semantics as the plugin - a named-only list 
 }
 ```
 
-The main account's ids are UNPREFIXED (identical to the single-account server); each named account's ids carry its namespace (`work/mistral-medium-3`); with two or more accounts the deduped authenticated-only `auto/` union is listed too (`auto/mistral-medium-3`). Each entry MAY carry a non-standard `price` field (`{input, output, cache_read?, cache_write?}`, USD per 1M tokens, live-fetched by the bridge): it is an extension clients that do not know it ignore, and it is omitted when the model has no fetched price. Hidden catalog models are not offered.
+Every account's ids carry its namespace (`personal/mistral-medium-3`, `work/mistral-medium-3`); with two or more accounts the deduped authenticated-only `auto/` union is listed too (`auto/mistral-medium-3`). Each entry MAY carry a non-standard `price` field (`{input, output, cache_read?, cache_write?}`, USD per 1M tokens, live-fetched by the bridge): it is an extension clients that do not know it ignore, and it is omitted when the model has no fetched price. Hidden catalog models are not offered.
 
-`POST /v1/chat/completions` - the OpenAI chat request; `stream: true` selects SSE (`text/event-stream` chunks ending with `data: [DONE]`), anything else a buffered completion. The `model` id routes exactly like the plugin's: unprefixed ids go to the main account, `<slug>/<model>` to that account's own credential, and `auto/<model>` through the shared budget-ranked router (the account with the most remaining Vibe plan budget serves, 429-cooled accounts are skipped while another viable account exists, and a model no account offers surfaces the router's real error). `messages` (system, user with string or parts content including base64 `image_url` data URLs, assistant with `tool_calls`, tool results), `tools`, `temperature`, `top_p`, `max_tokens` and `reasoning_effort` are translated onto the bridge's request; the effort mapping rides the runtime's own per-model table with the bridge's validation as the backstop.
+`POST /v1/chat/completions` - the OpenAI chat request; `stream: true` selects SSE (`text/event-stream` chunks ending with `data: [DONE]`), anything else a buffered completion. The `model` id routes exactly like the plugin's: `<slug>/<model>` to that account's own credential, and `auto/<model>` through the shared budget-ranked router (the account with the most remaining Vibe plan budget serves, 429-cooled accounts are skipped while another viable account exists, and a model no account offers surfaces the router's real error); an unprefixed or unknown-namespace id is a loud error naming the configured namespaces and the auto route - there is no fallback account. `messages` (system, user with string or parts content including base64 `image_url` data URLs, assistant with `tool_calls`, tool results), `tools`, `temperature`, `top_p`, `max_tokens` and `reasoning_effort` are translated onto the bridge's request; the effort mapping rides the runtime's own per-model table with the bridge's validation as the backstop.
 
 ## The commands
 
@@ -53,7 +53,7 @@ openai-mistral-vibe login [<account>]                         # the guided brows
 openai-mistral-vibe status                                    # the per-account catalog and budget snapshot
 ```
 
-`login` with no name (or `main`) signs in the main account; a configured account name signs into that account's own store (`~/.vibe/file_keyring.<slug>.json`) - the browser opens itself and the authorization URL prints to the terminal as the fallback, the store is polled for the landed credential, and a driver failure surfaces with its real captured output. `status` probes every account's catalog and budget (both zero-spend bridge requests) and renders the model counts, the remaining budget figures and any 429 cooldown state, with every failure shown by its real cause and the snapshot continuing.
+`login <account>` signs into that account's own store (`~/.vibe/file_keyring.<slug>.json`); `login` with no name signs into the FIRST configured account, and the reserved `main` argument rejects loudly naming the configured accounts. During the sign-in the browser opens itself and the authorization URL prints to the terminal as the fallback, the store is polled for the landed credential, and a driver failure surfaces with its real captured output. `status` probes every account's catalog and budget (both zero-spend bridge requests) and renders the model counts, the remaining budget figures and any 429 cooldown state, with every failure shown by its real cause and the snapshot continuing.
 
 ## Honesty notes (the deliberate wire choices)
 
