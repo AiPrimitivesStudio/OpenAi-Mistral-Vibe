@@ -26,7 +26,7 @@
   "description": "The OpenAI-compatible Mistral Vibe server: an OpenAI-wire front end (models, chat completions with SSE) over the mistral-vibe runtime's bridge, billed to the Vibe plan",
   "type": "module",
   "bin": {
-    "openai-mistral-vibe": "./dist/index.js"
+    "openai-mistral-vibe": "dist/index.js"
   },
   "exports": {
     ".": {
