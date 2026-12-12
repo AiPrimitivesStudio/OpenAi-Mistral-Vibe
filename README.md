@@ -84,4 +84,6 @@ MIT. Vibe is installed separately and remains subject to its own license and ser
 
 For agent-driven workflows we recommend the [Plan-Execute-Review skill](https://github.com/AiPrimitivesStudio/Plan-Execute-Review): it takes an idea through planning, execution and an independent review without babysitting the session.
 
-To run such a workflow outside opencode, this daemon is the serving layer: it exposes Mistral Vibe models over an OpenAI-compatible API to any client that speaks the OpenAI protocol, and it is published as the npm package [`@aiprimitivesstudio/openai-mistral-vibe`](https://www.npmjs.com/package/@aiprimitivesstudio/openai-mistral-vibe) - start it with `npx @aiprimitivesstudio/openai-mistral-vibe start` and point any OpenAI client at it.
+Inside opencode, the native integration is the [opencode plugin](https://www.npmjs.com/package/@aiprimitivesstudio/opencode-mistral-vibe): add it with `opencode plugin add @aiprimitivesstudio/opencode-mistral-vibe@latest` and your sessions run on the models your Vibe plan already pays for.
+
+Every other harness that speaks the OpenAI protocol is what this package is for: it is the serving layer that exposes Mistral Vibe models over an OpenAI-compatible API, so start it with `npx @aiprimitivesstudio/openai-mistral-vibe start` and point any OpenAI client at it.
