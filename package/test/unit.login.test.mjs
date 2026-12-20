@@ -39,13 +39,13 @@ test("loginAccount: no name resolves the first configured account; 'main' is a l
   assert.equal(loginAccount(config, "").name, "Mistral Vibe")
   assert.throws(
     () => loginAccount(config, "main"),
-    /The "main" argument is gone: every account is named. Configured accounts: Mistral Vibe, Work. Use one of those names./,
+    /The "main" argument is gone: every account is named. Configured accounts: Mistral Vibe, Alpha. Use one of those names./,
     "the removed main argument is rejected loudly, never silently re-pointed",
   )
   assert.throws(() => loginAccount(config, "Main"), /The "main" argument is gone/, "the rejection is case-insensitive")
   assert.equal(loginAccount(config, "alpha").name, "Alpha")
   assert.equal(loginAccount(config, "mistral-vibe-alpha").name, "Alpha")
-  assert.throws(() => loginAccount(config, "Ghost"), /not configured. Configured accounts: Mistral Vibe, Work/)
+  assert.throws(() => loginAccount(config, "Ghost"), /not configured. Configured accounts: Mistral Vibe, Alpha/)
   const empty = resolveConfig({ accounts: [] })
   assert.throws(
     () => loginAccount(empty, undefined),
@@ -83,7 +83,7 @@ test("login relays the AUTH_URL to the terminal and confirms the completed sign-
         relayed[0].includes("https://auth.mistral.ai/authorize?client_id=vibe"),
     )
     assert.match(message, /logged in/)
-    assert.match(message, /file_keyring\.work\.json/)
+    assert.match(message, /file_keyring\.alpha\.json/)
   } finally {
     _setLoginDeps(undefined)
     rmSync(dir, { recursive: true, force: true })
