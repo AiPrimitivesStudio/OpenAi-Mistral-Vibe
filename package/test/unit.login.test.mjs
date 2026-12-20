@@ -26,26 +26,26 @@ const scratchConfig = (accounts) => {
 
 test("parseArgs: the login and status commands", () => {
   assert.deepEqual(parseArgs(["login"]), { command: "login", port: 8790, account: undefined })
-  assert.equal(parseArgs(["login", "Work"]).command, "login")
-  assert.equal(parseArgs(["login", "Work"]).account, "Work")
+  assert.equal(parseArgs(["login", "Alpha"]).command, "login")
+  assert.equal(parseArgs(["login", "Alpha"]).account, "Alpha")
   assert.equal(parseArgs(["login", "--config", "C:/cfg.json"]).config, "C:/cfg.json")
   assert.equal(parseArgs(["status"]).command, "status")
-  assert.throws(() => parseArgs(["login", "Work", "Extra"]), /at most one account name/)
+  assert.throws(() => parseArgs(["login", "Alpha", "Extra"]), /at most one account name/)
 })
 
 test("loginAccount: no name resolves the first configured account; 'main' is a loud rejection; a name resolves case-insensitively; unknown is loud", () => {
-  const config = resolveConfig({ accounts: [{ name: "Mistral Vibe" }, { name: "Work" }] })
+  const config = resolveConfig({ accounts: [{ name: "Mistral Vibe" }, { name: "Alpha" }] })
   assert.equal(loginAccount(config, undefined).name, "Mistral Vibe")
   assert.equal(loginAccount(config, "").name, "Mistral Vibe")
   assert.throws(
     () => loginAccount(config, "main"),
-    /The "main" argument is gone: every account is named. Configured accounts: Mistral Vibe, Work. Use one of those names./,
+    /The "main" argument is gone: every account is named. Configured accounts: Mistral Vibe, Alpha. Use one of those names./,
     "the removed main argument is rejected loudly, never silently re-pointed",
   )
   assert.throws(() => loginAccount(config, "Main"), /The "main" argument is gone/, "the rejection is case-insensitive")
-  assert.equal(loginAccount(config, "work").name, "Work")
-  assert.equal(loginAccount(config, "mistral-vibe-work").name, "Work")
-  assert.throws(() => loginAccount(config, "Ghost"), /not configured. Configured accounts: Mistral Vibe, Work/)
+  assert.equal(loginAccount(config, "alpha").name, "Alpha")
+  assert.equal(loginAccount(config, "mistral-vibe-alpha").name, "Alpha")
+  assert.throws(() => loginAccount(config, "Ghost"), /not configured. Configured accounts: Mistral Vibe, Alpha/)
   const empty = resolveConfig({ accounts: [] })
   assert.throws(
     () => loginAccount(empty, undefined),
@@ -55,11 +55,11 @@ test("loginAccount: no name resolves the first configured account; 'main' is a l
 })
 
 test("login relays the AUTH_URL to the terminal and confirms the completed sign-in", async () => {
-  const { dir, options } = scratchConfig([{ name: "Mistral Vibe" }, { name: "Work" }])
+  const { dir, options } = scratchConfig([{ name: "Mistral Vibe" }, { name: "Alpha" }])
   const relayed = []
   let reads = 0
   try {
-    options.account = "Work"
+    options.account = "Alpha"
     _setLoginDeps({
       pollMs: 1,
       timeoutMs: 50,
@@ -69,21 +69,21 @@ test("login relays the AUTH_URL to the terminal and confirms the completed sign-
         assert.equal(env.VIBE_CLI_OIDC_ENABLED, "1")
         assert.equal(env.PYTHON_KEYRING_BACKEND, "vibe_file_keyring.FileKeyring")
         assert.ok(
-          (env.VIBE_FILE_KEYRING_PATH ?? "").includes("file_keyring.work.json"),
+          (env.VIBE_FILE_KEYRING_PATH ?? "").includes("file_keyring.alpha.json"),
           "the named account's own store",
         )
         onAuthUrl?.("https://auth.mistral.ai/authorize?client_id=vibe")
       },
       read: async () => (reads++ === 0 ? "OLD-LOGIN" : "NEW-LOGIN"),
     })
-    const message = await login({ ...options, account: "Work" }, { onAuthUrl: (url) => relayed.push(url) })
+    const message = await login({ ...options, account: "Alpha" }, { onAuthUrl: (url) => relayed.push(url) })
     assert.equal(relayed.length, 1)
     assert.ok(
       relayed[0].includes("browser is opening") &&
         relayed[0].includes("https://auth.mistral.ai/authorize?client_id=vibe"),
     )
     assert.match(message, /logged in/)
-    assert.match(message, /file_keyring\.work\.json/)
+    assert.match(message, /file_keyring\.alpha\.json/)
   } finally {
     _setLoginDeps(undefined)
     rmSync(dir, { recursive: true, force: true })
@@ -91,7 +91,7 @@ test("login relays the AUTH_URL to the terminal and confirms the completed sign-
 })
 
 test("login without a name signs in the FIRST configured account (its own store)", async () => {
-  const { dir, options } = scratchConfig([{ name: "Mistral Vibe" }, { name: "Work" }])
+  const { dir, options } = scratchConfig([{ name: "Mistral Vibe" }, { name: "Alpha" }])
   try {
     let sawEnv
     let reads = 0
@@ -117,7 +117,7 @@ test("login without a name signs in the FIRST configured account (its own store)
 })
 
 test("login timeout and failure render honestly (the real tail, never a mask)", async () => {
-  const { dir, options } = scratchConfig([{ name: "Mistral Vibe" }, { name: "Work" }])
+  const { dir, options } = scratchConfig([{ name: "Mistral Vibe" }, { name: "Alpha" }])
   try {
     _setLoginDeps({
       pollMs: 1,
@@ -126,8 +126,8 @@ test("login timeout and failure render honestly (the real tail, never a mask)", 
       launch: async () => {},
       read: async () => "UNCHANGED",
     })
-    const timeout = await login({ ...options, account: "Work" })
-    assert.match(timeout, /Timed out waiting for the login for "Work"/)
+    const timeout = await login({ ...options, account: "Alpha" })
+    assert.match(timeout, /Timed out waiting for the login for "Alpha"/)
     assert.match(timeout, /Nothing was changed/)
     _setLoginDeps({
       pollMs: 1,
@@ -138,7 +138,7 @@ test("login timeout and failure render honestly (the real tail, never a mask)", 
       },
     })
     await assert.rejects(
-      login({ ...options, account: "Work" }),
+      login({ ...options, account: "Alpha" }),
       /The sign-in driver exited with code 1/,
       "the runtime's real captured tail propagates",
     )
@@ -165,7 +165,7 @@ test("login without --config loads the absent default config (zero accounts: the
 
 test("main dispatches the login and status commands", async () => {
   const { main } = await import("../src/index.ts")
-  const { dir, path } = scratchConfig([{ name: "Mistral Vibe" }, { name: "Work" }])
+  const { dir, path } = scratchConfig([{ name: "Mistral Vibe" }, { name: "Alpha" }])
   const logged = []
   const originalLog = console.log
   console.log = (...args) => logged.push(args.map(String).join(" "))
@@ -179,13 +179,13 @@ test("main dispatches the login and status commands", async () => {
       },
       read: async () => (logged.length === 0 ? "OLD" : "NEW"),
     })
-    await main(["login", "Work", "--config", path])
+    await main(["login", "Alpha", "--config", path])
     assert.ok(
       logged.some((line) => line.includes("browser is opening")),
       `the AUTH_URL relay prints, got: ${logged.join(" | ")}`,
     )
     assert.ok(
-      logged.some((line) => line.includes('Account "Work" logged in')),
+      logged.some((line) => line.includes('Account "Alpha" logged in')),
       `the completion prints, got: ${logged.join(" | ")}`,
     )
     logged.length = 0

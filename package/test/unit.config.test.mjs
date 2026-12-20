@@ -16,23 +16,23 @@ test("an explicit config file loads with the runtime's all-named resolution sema
   const dir = mkdtempSync(join(tmpdir(), "server-config-"))
   const path = join(dir, "config.json")
   try {
-    writeFileSync(path, JSON.stringify({ accounts: [{ name: "Work" }], prewarm: false }))
+    writeFileSync(path, JSON.stringify({ accounts: [{ name: "Alpha" }], prewarm: false }))
     const config = loadConfig(path)
     // The all-named resolution: every entry is one named account with its
     // own slug namespace and its own credential store - nothing is ever
     // prepended and no account is special.
     assert.equal(config.accounts.length, 1)
-    assert.equal(config.accounts[0].name, "Work")
-    assert.equal(config.accounts[0].namespace, "work")
+    assert.equal(config.accounts[0].name, "Alpha")
+    assert.equal(config.accounts[0].namespace, "alpha")
     assert.ok(
-      (config.accounts[0].credentials ?? "").includes("file_keyring.work.json"),
+      (config.accounts[0].credentials ?? "").includes("file_keyring.alpha.json"),
       "the account's own credential store",
     )
     assert.equal(config.prewarm, false)
     assert.equal(config.auto, undefined, "one account: no derived auto route")
     // The R1 migration gate: a legacy "main" flag is rejected loudly with
     // the runtime's real migration error, never silently tolerated.
-    writeFileSync(path, JSON.stringify({ accounts: [{ name: "Work", main: true }] }))
+    writeFileSync(path, JSON.stringify({ accounts: [{ name: "Alpha", main: true }] }))
     assert.throws(() => loadConfig(path), /The "main" flag is removed: every account is a named account/)
   } finally {
     rmSync(dir, { recursive: true, force: true })

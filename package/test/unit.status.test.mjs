@@ -25,7 +25,7 @@ const statusOptions = (accounts) => {
 test.before(() => resetAutoState())
 
 test("the status snapshot: the model counts, the budget figures, the cooldown state", async () => {
-  const { dir, options } = statusOptions([{ name: "Mistral Vibe" }, { name: "Work" }])
+  const { dir, options } = statusOptions([{ name: "Mistral Vibe" }, { name: "Alpha" }])
   try {
     // The cooldown observation: the first account just rate-limited, Work
     // did not - the snapshot renders both states honestly.
@@ -33,7 +33,7 @@ test("the status snapshot: the model counts, the budget figures, the cooldown st
     const text = await status(options)
     assert.ok(text.includes("2 account(s) configured"), text)
     assert.ok(text.includes('Account "Mistral Vibe" (mistral-vibe):'), text)
-    assert.ok(text.includes('Account "Work" (mistral-vibe-work):'), text)
+    assert.ok(text.includes('Account "Alpha" (mistral-vibe-alpha):'), text)
     assert.ok(text.includes("5 models (5 authenticated)"), `the fake catalog's count renders, got: ${text}`)
     assert.ok(text.includes("budget 5.75 USD remaining (42.5% used)"), `the fake budget figures render, got: ${text}`)
     assert.ok(text.includes("cooling until "), "the rate-limited account's cooldown renders")
