@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { resolveConfig } from "@aiprimitivesstudio/mistral-vibe-runtime/config"
-import { useFakeBridge } from "./helpers.mjs"
+import { poll, useFakeBridge } from "./helpers.mjs"
 
 // The end-to-end HTTP surface through the scripted fake bridge: the token
 // gate (401), the routes (404), the models list (the probe-driven catalog
@@ -134,16 +134,21 @@ test("a buffered completion answers the chat.completion shape", async () => {
 test("THE NEVER-MASK TEST: the bridge's real 429 message and headers survive to the OpenAI wire", async () => {
   process.env.FAKE_BRIDGE_SCENARIO = "bridge-error-headers"
   try {
+    // The runtime appends its informational retry-after hint to the real
+    // bridge message (pinned by the runtime's own suite); the REAL message
+    // rides verbatim as the message, never masked, never replaced.
+    const real = "SDKError: API error occurred: Status 429. Body: {'code': '1300'}"
+    const hint = / - this account should be safe to use again around \d{2}:\d{2} \(retry-after 5s\)$/
     const buffered = await request("/v1/chat/completions", {
       method: "POST",
       body: { model: "a/fake-model", messages: [{ role: "user", content: "hi" }] },
     })
     assert.equal(buffered.status, 429)
-    assert.equal(
-      buffered.json.error.message,
-      "SDKError: API error occurred: Status 429. Body: {'code': '1300'}",
-      "the REAL bridge message rides verbatim - never a mask",
+    assert.ok(
+      buffered.json.error.message.startsWith(real),
+      `the REAL bridge message rides verbatim - never a mask, got: ${buffered.json.error.message}`,
     )
+    assert.match(buffered.json.error.message, hint, "the runtime's informational hint follows the real message")
     assert.equal(buffered.json.error.type, "rate_limit_error")
     assert.equal(buffered.headers.get("retry-after"), "5", "the forwarded retry-after survives as an HTTP header")
     assert.equal(buffered.headers.get("retry-after-ms"), "5000")
@@ -161,7 +166,11 @@ test("THE NEVER-MASK TEST: the bridge's real 429 message and headers survive to 
       .map((frame) => frame.replace(/^data: /, ""))
     assert.equal(payloads.at(-1), "[DONE]")
     const errorChunk = JSON.parse(payloads.find((p) => p !== "[DONE]" && JSON.parse(p).error !== undefined))
-    assert.equal(errorChunk.error.message, "SDKError: API error occurred: Status 429. Body: {'code': '1300'}")
+    assert.ok(
+      errorChunk.error.message.startsWith(real),
+      `the REAL bridge message rides the mid-stream chunk verbatim, got: ${errorChunk.error.message}`,
+    )
+    assert.match(errorChunk.error.message, hint)
     assert.equal(errorChunk.error.type, "rate_limit_error")
   } finally {
     delete process.env.FAKE_BRIDGE_SCENARIO
@@ -364,6 +373,140 @@ test("the models endpoint surfaces a probe failure with its real cause (the unio
     assert.equal(answer.headers.get("retry-after"), "5")
   } finally {
     delete process.env.FAKE_BRIDGE_SCENARIO
+  }
+})
+
+// --- the usage-limited state rides the runtime's landed router core (E1-E3) ---
+
+test("the router's fetchBudget maps the budget event's windows into the recorded budget verbatim", async () => {
+  const { _setBudgetFetcher, autoState, resetAutoState } = await import("@aiprimitivesstudio/mistral-vibe-runtime/auto")
+  // The earlier auto requests recorded budgets through other fetchers; wipe
+  // the state so the router's first-use fetch runs against THIS scenario.
+  resetAutoState()
+  _setBudgetFetcher(undefined)
+  process.env.FAKE_BRIDGE_SCENARIO = "budget-windows"
+  try {
+    const answer = await request("/v1/chat/completions", {
+      method: "POST",
+      body: { model: "auto/fake-model", messages: [{ role: "user", content: "hi" }] },
+    })
+    assert.equal(answer.status, 200, "the auto completion serves against the windows-carrying budget")
+    // The preceding test left the router's sticky binding on B, and resetAutoState() wipes the state maps without touching that closure binding (E3's designed stickiness). So this request serves the binding WITHOUT awaiting its background refreshBudgets(): the response can land while both accounts' budget fetches are still in flight. Wait, bounded, for the recorded budgets before asserting on them; the assertions themselves stay strict.
+    await poll(() => ["mistral-vibe-a", "mistral-vibe-b"].every((id) => autoState(id).budget !== undefined), {
+      timeoutMs: 30_000,
+      label: "both accounts' recorded budgets",
+    })
+    for (const id of ["mistral-vibe-a", "mistral-vibe-b"]) {
+      const budget = autoState(id).budget
+      assert.ok(budget, `the router recorded account ${id}'s fetched budget`)
+      assert.deepEqual(
+        budget.windows,
+        [
+          {
+            name: "month",
+            counts_for: "customer",
+            amount: 300,
+            used: 43.9795371,
+            usage_percentage: 14.66,
+            included: true,
+            resets_at: "2026-12-26T00:00:00Z",
+          },
+          {
+            name: "week",
+            counts_for: "customer",
+            amount: 300,
+            used: 183.6,
+            usage_percentage: 61.2,
+            included: true,
+            resets_at: "2026-12-28T09:00:00Z",
+          },
+        ],
+        `the event's windows ride into the recorded budget verbatim for account ${id}`,
+      )
+    }
+  } finally {
+    delete process.env.FAKE_BRIDGE_SCENARIO
+    resetAutoState()
+  }
+})
+
+test("a usage-limited account is skipped by the auto route (inputs carry usageLimited; the sibling serves)", async () => {
+  const { _setBudgetFetcher, noteUsageLimited, resetAutoState } =
+    await import("@aiprimitivesstudio/mistral-vibe-runtime/auto")
+  resetAutoState()
+  // The limited account's fetch must show NO headroom (remaining 0), or the
+  // probe outcome rule lifts the state before selection runs.
+  _setBudgetFetcher(async (account) => (account.namespace === "a" ? { remaining: 0 } : { remaining: 5 }))
+  // Equal-eligible budgets; the first account (id mistral-vibe-a in this
+  // suite's config) is usage-limited, so B serves.
+  noteUsageLimited(
+    "mistral-vibe-a",
+    { message: "Vibe budget exhausted. Wait for your included usage to reset.", status: 402 },
+    Date.now(),
+  )
+  try {
+    process.env.FAKE_BRIDGE_SCENARIO = "env-echo"
+    const answer = await request("/v1/chat/completions", {
+      method: "POST",
+      body: { model: "auto/fake-model", messages: [{ role: "user", content: "hi" }] },
+    })
+    assert.equal(answer.status, 200)
+    assert.ok(
+      (answer.json.choices[0].message.content ?? "").includes("file_keyring.b.json"),
+      `the limited account is skipped and the sibling serves, got: ${answer.json.choices[0].message.content}`,
+    )
+  } finally {
+    delete process.env.FAKE_BRIDGE_SCENARIO
+    _setBudgetFetcher(undefined)
+    resetAutoState()
+  }
+})
+
+test("an all-limited auto selection surfaces the honest all-limited error through the existing catch-all", async () => {
+  const { _setBudgetFetcher, noteUsageLimited, resetAutoState } =
+    await import("@aiprimitivesstudio/mistral-vibe-runtime/auto")
+  resetAutoState()
+  // No headroom in either fetch, or the probe outcome rule lifts the states
+  // before selection throws.
+  _setBudgetFetcher(async () => ({ remaining: 0 }))
+  noteUsageLimited(
+    "mistral-vibe-a",
+    { message: "Vibe budget exhausted. Wait for your included usage to reset.", status: 402 },
+    Date.now(),
+  )
+  noteUsageLimited(
+    "mistral-vibe-b",
+    {
+      message:
+        "You've used your weekly included Vibe usage · resets Mon 09:00 UTC. Enable pay-as-you-go at admin.mistral.ai to keep going.",
+      status: 402,
+    },
+    Date.now(),
+  )
+  try {
+    const answer = await request("/v1/chat/completions", {
+      method: "POST",
+      body: { model: "auto/fake-model", messages: [{ role: "user", content: "hi" }] },
+    })
+    assert.equal(answer.status, 500, "the plain selection error rides the existing catch-all body")
+    assert.match(
+      answer.json.error.message,
+      /All Mistral Vibe accounts are usage-limited for model "fake-model" \(mistral-vibe\/auto\/fake-model\)/,
+    )
+    assert.match(
+      answer.json.error.message,
+      /account "mistral-vibe-a": Vibe budget exhausted\. Wait for your included usage to reset\. \(status 402/,
+      "the first account's verbatim recorded API sentence rides the error",
+    )
+    assert.match(
+      answer.json.error.message,
+      /account "mistral-vibe-b": You've used your weekly included Vibe usage · resets Mon 09:00 UTC\. Enable pay-as-you-go at admin\.mistral\.ai to keep going\. \(status 402/,
+      "the second account's verbatim recorded API sentence rides the error",
+    )
+    assert.match(answer.json.error.message, /hourly probe in /)
+  } finally {
+    _setBudgetFetcher(undefined)
+    resetAutoState()
   }
 })
 

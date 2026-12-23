@@ -88,6 +88,32 @@ BUDGET = {
     "reset_at": 1798761599,
 }
 
+# The payload's windows array (findings A2): per-window figures with the
+# name verbatim, plus the optional counts_for/included/resets_at fields the
+# wire schema carries. Two entries so the period-agnostic mapping (more than
+# one coexisting window) is exercised; the values mirror the captured
+# month window's shape.
+BUDGET_WINDOWS = [
+    {
+        "name": "month",
+        "counts_for": "customer",
+        "amount": 300.0,
+        "used": 43.9795371,
+        "usage_percentage": 14.66,
+        "included": True,
+        "resets_at": "2026-12-26T00:00:00Z",
+    },
+    {
+        "name": "week",
+        "counts_for": "customer",
+        "amount": 300.0,
+        "used": 183.6,
+        "usage_percentage": 61.2,
+        "included": True,
+        "resets_at": "2026-12-28T09:00:00Z",
+    },
+]
+
 EXTRA_MODEL = {
     "id": "mistral-large-3",
     "name": "Mistral Large 3",
@@ -251,6 +277,16 @@ elif scenario == "budget-error":
             "url": "https://api.mistral.ai/v1/billing/budget",
         }
     )
+elif scenario == "budget-windows":
+    # The budget fetch answers with the windows array; the other request
+    # types answer their normal events so a full auto completion runs
+    # against this scenario.
+    if request.get("type") == "budget":
+        send(dict(BUDGET, windows=BUDGET_WINDOWS))
+    elif request.get("type") == "probe":
+        send(CATALOG)
+    else:
+        send(RESULT)
 elif scenario == "env-echo":
     send(dict(RESULT, parts=[{"type": "text", "text": os.environ.get("VIBE_FILE_KEYRING_PATH", "<unset>")}]))
 elif scenario == "budget-as-answer":

@@ -161,10 +161,16 @@ export async function login(options: CliOptions, deps: { onAuthUrl?: (url: strin
 /**
  * The status snapshot: per account, the catalog's model count (a fresh
  * zero-spend probe) and the Vibe plan budget (a zero-spend bridge fetch),
- * plus the auto-route cooldown state. Every failure renders with its REAL
- * cause inline and the snapshot continues - never a mask, never a skip
- * without its reason.
+ * plus the auto-route usage-limit and cooldown states. The usage-limited
+ * state renders the API's own recorded sentence verbatim with its status
+ * and the hourly probe schedule - never a mask. Every failure renders with
+ * its REAL cause inline and the snapshot continues - never a mask, never a
+ * skip without its reason.
  */
+
+/** The probe-in duration in whole minutes (the compact CLI readout style, e.g. "41m"). */
+const probeInMinutes = (ms: number): string => `${Math.max(0, Math.floor(ms / 60_000))}m`
+
 export async function status(options: CliOptions): Promise<string> {
   const config = commandConfig(options)
   const lines = [`${config.accounts.length} account(s) configured:`]
@@ -187,6 +193,11 @@ export async function status(options: CliOptions): Promise<string> {
       parts.push(`budget: fetch failed (real cause: ${error instanceof Error ? error.message : String(error)})`)
     }
     const state = autoState(account.id)
+    parts.push(
+      state.usageLimited !== undefined
+        ? `usage-limited (real cause: ${state.usageLimited.message} (status ${state.usageLimited.status})), hourly probe in ${probeInMinutes(state.usageLimited.nextProbeAt - Date.now())}`
+        : "no usage limit",
+    )
     parts.push(
       state.cooldownUntil > Date.now() ? `cooling until ${new Date(state.cooldownUntil).toISOString()}` : "no cooldown",
     )
