@@ -8,12 +8,14 @@ import { useFakeBridge } from "./helpers.mjs"
 // The status command (slice 2): the per-account catalog and budget snapshot
 // with the auto-route cooldown state, every failure rendering its REAL
 // cause inline and the snapshot continuing - never a mask, never a silent
-// skip.
+// skip. The usage-limit part (the usage-limited state landing) renders
+// between the budget part and the cooldown part with its two states.
 
 useFakeBridge()
 
 const { parseArgs, status } = await import("../src/cli.ts")
-const { noteRateLimit, resetAutoState } = await import("@aiprimitivesstudio/mistral-vibe-runtime/auto")
+const { noteRateLimit, noteUsageLimited, resetAutoState } =
+  await import("@aiprimitivesstudio/mistral-vibe-runtime/auto")
 
 const statusOptions = (accounts) => {
   const dir = mkdtempSync(join(tmpdir(), "server-status-"))
@@ -56,6 +58,75 @@ test("a failing budget fetch renders its real cause and the snapshot continues",
     assert.ok(text.includes("no cooldown"), "the snapshot continues past the failure")
   } finally {
     delete process.env.FAKE_BRIDGE_SCENARIO
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("the usage-limit part renders between the budget part and the cooldown part with its two states", async () => {
+  const { dir, options } = statusOptions([{ name: "Mistral Vibe" }, { name: "Alpha" }])
+  // The earlier failing-fetch test's real 402 entered the usage-limited
+  // state on the first account; start from a clean slate so this test
+  // renders exactly the states it notes.
+  resetAutoState()
+  // A frozen clock keeps the probe-in duration byte-deterministic: the state
+  // was entered 19 minutes before the frozen now, so the hourly probe is
+  // 41 minutes out.
+  const fixed = Date.parse("2026-12-23T20:31:07.000Z")
+  const realNow = Date.now
+  Date.now = () => fixed
+  try {
+    noteUsageLimited(
+      "mistral-vibe-alpha",
+      { message: "Vibe budget exhausted. Wait for your included usage to reset.", status: 402 },
+      fixed - 19 * 60_000,
+    )
+    const text = await status(options)
+    assert.ok(
+      text.includes(
+        'Account "Alpha" (mistral-vibe-alpha): 5 models (5 authenticated); budget 5.75 USD remaining (42.5% used); ' +
+          "usage-limited (real cause: Vibe budget exhausted. Wait for your included usage to reset. (status 402)), " +
+          "hourly probe in 41m; no cooldown",
+      ),
+      `the limited account's full line renders the usage-limit part between budget and cooldown, got: ${text}`,
+    )
+    assert.ok(
+      text.includes(
+        'Account "Mistral Vibe" (mistral-vibe): 5 models (5 authenticated); budget 5.75 USD remaining (42.5% used); ' +
+          "no usage limit; no cooldown",
+      ),
+      `the untouched account's full line renders the no-usage-limit state, got: ${text}`,
+    )
+  } finally {
+    Date.now = realNow
+    resetAutoState()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("a usage-limited account that is also cooling renders both parts honestly", async () => {
+  const { dir, options } = statusOptions([{ name: "Mistral Vibe" }])
+  resetAutoState()
+  const fixed = Date.parse("2026-12-23T20:31:07.000Z")
+  const realNow = Date.now
+  Date.now = () => fixed
+  try {
+    noteUsageLimited(
+      "mistral-vibe",
+      { message: "Vibe budget exhausted. Wait for your included usage to reset.", status: 402 },
+      fixed,
+    )
+    noteRateLimit("mistral-vibe", { "retry-after": "5" }, fixed)
+    const text = await status(options)
+    assert.ok(
+      text.includes(
+        "usage-limited (real cause: Vibe budget exhausted. Wait for your included usage to reset. (status 402)), hourly probe in 60m",
+      ),
+      `the usage-limited state renders, got: ${text}`,
+    )
+    assert.ok(text.includes("cooling until "), "the cooldown part still renders after the usage-limit part")
+  } finally {
+    Date.now = realNow
+    resetAutoState()
     rmSync(dir, { recursive: true, force: true })
   }
 })

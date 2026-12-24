@@ -281,8 +281,9 @@ export function createServer(deps: ServerDeps): Server {
   // budget fetch is one bridge round-trip per account under that account's
   // own credential (zero-spend), the catalogs come from the store the
   // models route fills, and the router's missing-model retry re-probes
-  // every account. 429 cooldowns are recorded inside the runtime's run()
-  // error path, so selection steers away from cooling accounts for free.
+  // every account. 429 cooldowns and usage-limited states are recorded
+  // inside the runtime's run() error path, so selection steers away from
+  // cooling and usage-limited accounts for free.
   const router = createAutoRouter({
     accounts: deps.config.accounts,
     hasModel: (accountId, modelId) =>
@@ -299,11 +300,15 @@ export function createServer(deps: ServerDeps): Server {
         account,
       )
       if (!budget) throw new Error(`the bridge returned no budget for account "${account.id}"`)
+      // The event's windows array rides into the fetch verbatim (names
+      // verbatim from the payload, never interpreted); the remaining
+      // computation stays on the top-level primary figure.
       return {
         remaining: Math.max(0, budget.initial_budget * (1 - budget.usage_percentage / 100)),
         ...(typeof budget.reset_at === "number" || typeof budget.reset_at === "string"
           ? { resetAt: typeof budget.reset_at === "number" ? budget.reset_at : Date.parse(budget.reset_at) }
           : {}),
+        ...(budget.windows !== undefined && { windows: budget.windows }),
       }
     },
     refreshCatalogs: () => store.probeAll(),
