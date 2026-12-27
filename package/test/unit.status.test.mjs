@@ -29,7 +29,7 @@ test.before(() => resetAutoState())
 test("the status snapshot: the model counts, the budget figures, the cooldown state", async () => {
   const { dir, options } = statusOptions([{ name: "Mistral Vibe" }, { name: "Alpha" }])
   try {
-    // The cooldown observation: the first account just rate-limited, Work
+    // The cooldown observation: the first account just rate-limited, Alpha
     // did not - the snapshot renders both states honestly.
     noteRateLimit("mistral-vibe", { "retry-after": "5" }, Date.now())
     const text = await status(options)
