@@ -32,7 +32,7 @@ Options: `accounts` (the list of named accounts: every entry gets its own `~/.vi
   "object": "list",
   "data": [
     {
-      "id": "personal/mistral-medium-3",
+      "id": "alpha/mistral-medium-3",
       "object": "model",
       "created": 1765185600,
       "owned_by": "mistral"
@@ -41,7 +41,7 @@ Options: `accounts` (the list of named accounts: every entry gets its own `~/.vi
 }
 ```
 
-Every account's ids carry its namespace (`personal/mistral-medium-3`, `work/mistral-medium-3`); with two or more accounts the deduped authenticated-only `auto/` union is listed too (`auto/mistral-medium-3`). Each entry MAY carry a non-standard `price` field (`{input, output, cache_read?, cache_write?}`, USD per 1M tokens, live-fetched by the bridge): it is an extension clients that do not know it ignore, and it is omitted when the model has no fetched price. Hidden catalog models are not offered.
+Every account's ids carry its namespace (`alpha/mistral-medium-3`, `beta/mistral-medium-3`); with two or more accounts the deduped authenticated-only `auto/` union is listed too (`auto/mistral-medium-3`). Each entry MAY carry a non-standard `price` field (`{input, output, cache_read?, cache_write?}`, USD per 1M tokens, live-fetched by the bridge): it is an extension clients that do not know it ignore, and it is omitted when the model has no fetched price. Hidden catalog models are not offered.
 
 `POST /v1/chat/completions` - the OpenAI chat request; `stream: true` selects SSE (`text/event-stream` chunks ending with `data: [DONE]`), anything else a buffered completion. The `model` id routes exactly like the plugin's: `<slug>/<model>` to that account's own credential, and `auto/<model>` through the shared budget-ranked router (the account with the most remaining Vibe plan budget serves, 429-cooled accounts are skipped while another viable account exists, and a model no account offers surfaces the router's real error); an unprefixed or unknown-namespace id is a loud error naming the configured namespaces and the auto route - there is no fallback account. `messages` (system, user with string or parts content including base64 `image_url` data URLs, assistant with `tool_calls`, tool results), `tools`, `temperature`, `top_p`, `max_tokens` and `reasoning_effort` are translated onto the bridge's request; the effort mapping rides the runtime's own per-model table with the bridge's validation as the backstop.
 
